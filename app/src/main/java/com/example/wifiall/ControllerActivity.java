@@ -442,7 +442,7 @@ public final class ControllerActivity extends Activity {
                 state.getProperty("team.4.name", "4팀"),
                 state.getProperty("point.1.name", "거점1"),
                 state.getProperty("point.2.name", "거점2"),
-                "", "", "", ""
+                "1200", "100", "500", "100"
         };
         boolean[] numeric = {false, false, false, false, false, false, true, true, true, true};
         showForm("경기 수치 설정", labels, defaults, numeric, values -> {
