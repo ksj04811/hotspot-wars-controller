@@ -227,8 +227,14 @@ public final class ControllerActivity extends Activity {
         card(content, "현재 연결",
                 (ssid.isEmpty() ? "Wi‑Fi 연결 없음 또는 위치 권한 없음"
                         : ssid + " · " + bars + "칸 · " + rssi + " dBm")
+                        + "\nWi‑Fi 누적 집계량: "
+                        + formatBytes(longValue("player." + id + ".wifiBytes"))
                         + "\n기기 전체 사용량 추정: "
                         + formatBytes(longValue("player." + id + ".deviceBytes")));
+        if (!ssid.isEmpty() && !GamePrefs.get(this).getBoolean("wifiMeterAvailable", false)) {
+            card(content, "데이터 자동 집계 대기",
+                    "연결된 Wi‑Fi의 사용량을 아직 확인하지 못했습니다. 이 상태에서는 데이터 기반 공격과 교전을 자동 판정할 수 없습니다.");
+        }
         addButton(content, "주변 Wi‑Fi 보기·연결", true,
                 () -> startActivity(new Intent(this, MainActivity.class)));
 
@@ -289,7 +295,7 @@ public final class ControllerActivity extends Activity {
                                 + "\n4칸 충전 " + formatBytes(longValue("rule.rate")) + "/초"
                                 + " · 위치 보너스 " + formatBytes(longValue("rule.bonus")));
                 addButton(content, "위치 사진 확인·추가 한도", true, this::showBonusDialog);
-                addButton(content, "교전 사진 확인·공격 용량 이동", false, this::showPhotoDialog);
+                addButton(content, "누락 교전 수동 보정", false, this::showPhotoDialog);
                 addButton(content, "수치 수동 조정", false, this::showAdjustDialog);
                 addButton(content, "신분 노출 판정", false, this::showRevealDialog);
             }
@@ -459,7 +465,7 @@ public final class ControllerActivity extends Activity {
     }
 
     private void showPhotoDialog() {
-        showForm("교전 사진 확인", new String[]{
+        showForm("누락 교전 수동 보정", new String[]{
                         "사진을 올린 팀 번호 (1~4)", "사진을 올린 행동대원 번호 (1~3)",
                         "핫스팟 제공 팀 번호 (1~4)", "핫스팟 제공 행동대원 번호 (1~3)",
                         "확인한 데이터 사용량 (MB)"

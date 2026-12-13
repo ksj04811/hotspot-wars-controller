@@ -13,14 +13,9 @@ import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.location.LocationManager;
-import android.net.MacAddress;
-import android.net.ConnectivityManager;
-import android.net.Network;
-import android.net.NetworkCapabilities;
-import android.net.NetworkRequest;
 import android.net.wifi.ScanResult;
+import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
-import android.net.wifi.WifiNetworkSpecifier;
 import android.net.wifi.WifiNetworkSuggestion;
 import android.os.Build;
 import android.os.Bundle;
@@ -50,7 +45,6 @@ import java.util.Locale;
 public final class MainActivity extends Activity {
     private static final int PERMISSION_REQUEST = 100;
     private static final int ADD_NETWORK_REQUEST = 101;
-    private static final int LOCAL_CONNECT_TIMEOUT_MS = 30_000;
     private static final long SCAN_INTERVAL_MS = 35_000L;
     private static final int INK = 0xFF162D34;
     private static final int MUTED = 0xFF667B82;
@@ -74,41 +68,37 @@ public final class MainActivity extends Activity {
                     readResults(false);
                     requestScan();
                 }
+                renderConnectionStatus();
+            } else if (WifiManager.NETWORK_STATE_CHANGED_ACTION.equals(action)) {
+                renderConnectionStatus();
             }
         }
     };
     private final Runnable scanLoop = new Runnable() {
         @Override
         public void run() {
-            if (checkAccess(false) && localCallback == null) requestScan();
+            if (checkAccess(false)) requestScan();
             handler.postDelayed(this, SCAN_INTERVAL_MS);
         }
     };
 
     private WifiManager wifiManager;
-    private ConnectivityManager connectivityManager;
     private LocationManager locationManager;
     private NetworkAdapter adapter;
     private TextView summary;
     private TextView statusText;
     private TextView statusAction;
-    private LinearLayout localPanel;
-    private TextView localStatus;
-    private TextView localAction;
+    private TextView connectionStatus;
     private TextView emptyText;
     private int selectedFilter = 0;
     private boolean permissionsRequested;
     private boolean receiverRegistered;
     private String pendingNetworkName = "";
-    private ConnectivityManager.NetworkCallback localCallback;
-    private Network localNetwork;
-    private String localNetworkName = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         wifiManager = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-        connectivityManager = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
         locationManager = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
         if (savedInstanceState != null) {
             selectedFilter = savedInstanceState.getInt("filter", 0);
@@ -133,6 +123,7 @@ public final class MainActivity extends Activity {
         IntentFilter filter = new IntentFilter();
         filter.addAction(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION);
         filter.addAction(WifiManager.WIFI_STATE_CHANGED_ACTION);
+        filter.addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION);
         filter.addAction(LocationManager.MODE_CHANGED_ACTION);
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED);
@@ -149,8 +140,9 @@ public final class MainActivity extends Activity {
         super.onResume();
         if (checkAccess(true)) {
             readResults(false);
-            if (localCallback == null) requestScan();
+            requestScan();
         }
+        renderConnectionStatus();
     }
 
     @Override
@@ -164,17 +156,11 @@ public final class MainActivity extends Activity {
     }
 
     @Override
-    protected void onDestroy() {
-        releaseLocalConnection();
-        super.onDestroy();
-    }
-
-    @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == PERMISSION_REQUEST && checkAccess(false)) {
             readResults(false);
-            if (localCallback == null) requestScan();
+            requestScan();
         }
     }
 
@@ -183,23 +169,29 @@ public final class MainActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode != ADD_NETWORK_REQUEST) return;
         if (resultCode != RESULT_OK) {
-            toast("연결 요청이 취소되었습니다.");
+            toast("Wi‑Fi 저장 요청이 취소되었습니다.");
+            pendingNetworkName = "";
+            renderConnectionStatus();
             return;
         }
         ArrayList<Integer> results = data == null ? null
                 : data.getIntegerArrayListExtra(Settings.EXTRA_WIFI_NETWORK_RESULT_LIST);
         if (results == null || results.isEmpty()) {
-            toast(pendingNetworkName + " 저장 요청을 확인했습니다. 연결 상태를 확인하세요.");
+            toast(pendingNetworkName + " 저장 결과를 확인할 수 없습니다. Wi‑Fi 선택 화면에서 연결을 확인하세요.");
+            openWifiPanel();
             return;
         }
         int code = results.get(0);
         if (code == Settings.ADD_WIFI_RESULT_SUCCESS) {
-            toast(pendingNetworkName + " 저장됨 · Android가 연결을 시도합니다.");
+            toast(pendingNetworkName + " 저장됨 · Wi‑Fi 선택 화면에서 연결하세요.");
+            openWifiPanel();
         } else if (code == Settings.ADD_WIFI_RESULT_ALREADY_EXISTS) {
-            toast(pendingNetworkName + " 이미 저장됨 · Wi-Fi 설정에서 선택하세요.");
-            openWifiSettings();
+            toast(pendingNetworkName + " 이미 저장됨 · Wi‑Fi 선택 화면에서 연결하세요.");
+            openWifiPanel();
         } else {
             toast("네트워크를 저장하지 못했습니다. 비밀번호와 설정을 확인하세요.");
+            pendingNetworkName = "";
+            renderConnectionStatus();
         }
     }
 
@@ -275,26 +267,14 @@ public final class MainActivity extends Activity {
         statusAction.setVisibility(View.GONE);
         statusPanel.addView(statusAction);
 
-        localPanel = new LinearLayout(this);
-        localPanel.setGravity(Gravity.CENTER_VERTICAL);
-        localPanel.setPadding(dp(14), dp(11), dp(14), dp(11));
-        localPanel.setBackground(outline(0xFFFFF1DE, 0xFFFFF1DE, 12));
-        localPanel.setVisibility(View.GONE);
-        LinearLayout.LayoutParams localParams = new LinearLayout.LayoutParams(-1, -2);
-        localParams.topMargin = dp(8);
-        header.addView(localPanel, localParams);
-
-        localStatus = text("", 12, 0xFF754F1D, false);
-        localStatus.setMaxLines(2);
-        localPanel.addView(localStatus, new LinearLayout.LayoutParams(0, -2, 1));
-
-        localAction = text("연결 종료", 12, 0xFF754F1D, true);
-        localAction.setPadding(dp(10), dp(4), 0, dp(4));
-        localAction.setOnClickListener(view -> {
-            releaseLocalConnection();
-            localPanel.setVisibility(View.GONE);
-        });
-        localPanel.addView(localAction);
+        connectionStatus = text("", 12, 0xFF315F5A, false);
+        connectionStatus.setPadding(dp(14), dp(11), dp(14), dp(11));
+        connectionStatus.setBackground(outline(0xFFE8F4F2, 0xFFE8F4F2, 12));
+        connectionStatus.setVisibility(View.GONE);
+        connectionStatus.setOnClickListener(view -> openWifiPanel());
+        LinearLayout.LayoutParams connectionParams = new LinearLayout.LayoutParams(-1, -2);
+        connectionParams.topMargin = dp(8);
+        header.addView(connectionStatus, connectionParams);
 
         HorizontalScrollView filterScroll = new HorizontalScrollView(this);
         filterScroll.setHorizontalScrollBarEnabled(false);
@@ -493,19 +473,22 @@ public final class MainActivity extends Activity {
         if (!item.supportsDirectConnection()) {
             new AlertDialog.Builder(this)
                     .setTitle(item.displayName())
-                    .setMessage(details + "\n\n이 네트워크는 시스템 Wi‑Fi 설정에서 인증 정보를 입력해 연결하세요.")
+                    .setMessage(details + "\n\nAndroid Wi‑Fi 선택 화면에서 이 네트워크를 눌러 연결하세요.")
                     .setNegativeButton("닫기", null)
-                    .setPositiveButton("Wi‑Fi 설정", (dialog, which) -> openWifiSettings())
+                    .setPositiveButton("Wi‑Fi 선택", (dialog, which) -> {
+                        pendingNetworkName = item.ssid;
+                        renderConnectionStatus();
+                        openWifiPanel();
+                    })
                     .show();
             return;
         }
 
         AlertDialog.Builder builder = new AlertDialog.Builder(this)
                 .setTitle(item.displayName())
-                .setMessage(details + "\n\n일반 연결은 기기에 Wi‑Fi를 저장합니다. 포획용 로컬 연결은 앱 전체의 인터넷 경로에 강제로 지정하지 않습니다.")
+                .setMessage(details + "\n\nWi‑Fi를 저장한 뒤 앱 위에 뜨는 선택 화면에서 이 네트워크를 눌러 연결하세요.")
                 .setNegativeButton("취소", null)
-                .setNeutralButton("로컬 연결", null)
-                .setPositiveButton("일반 연결", null);
+                .setPositiveButton("저장하고 Wi‑Fi 선택", null);
 
         EditText passwordInput = null;
         if (item.needsPassword()) {
@@ -526,10 +509,6 @@ public final class MainActivity extends Activity {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
                 String password = validatedPassword(item, finalPasswordInput);
                 if (password != null && launchConnection(item, password)) dialog.dismiss();
-            });
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view -> {
-                String password = validatedPassword(item, finalPasswordInput);
-                if (password != null && launchLocalConnection(item, password)) dialog.dismiss();
             });
         });
         dialog.show();
@@ -571,6 +550,7 @@ public final class MainActivity extends Activity {
             Intent intent = new Intent(Settings.ACTION_WIFI_ADD_NETWORKS);
             intent.putParcelableArrayListExtra(Settings.EXTRA_WIFI_NETWORK_LIST, networks);
             pendingNetworkName = item.displayName();
+            renderConnectionStatus();
             startActivityForResult(intent, ADD_NETWORK_REQUEST);
             return true;
         } catch (IllegalArgumentException | IllegalStateException e) {
@@ -586,103 +566,6 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private boolean launchLocalConnection(NetworkItem item, String password) {
-        if (item.bssid.isEmpty()) {
-            toast("이 접속점의 BSSID를 확인할 수 없어 로컬 연결할 수 없습니다.");
-            return false;
-        }
-        if (connectivityManager == null) {
-            toast("기기의 네트워크 연결 기능을 사용할 수 없습니다.");
-            return false;
-        }
-        try {
-            WifiNetworkSpecifier.Builder builder = new WifiNetworkSpecifier.Builder()
-                    .setSsid(item.ssid)
-                    .setBssid(MacAddress.fromString(item.bssid));
-            switch (item.security) {
-                case OWE:
-                    builder.setIsEnhancedOpen(true);
-                    break;
-                case WPA3:
-                    builder.setWpa3Passphrase(password);
-                    break;
-                case WPA2:
-                case WPA2_WPA3:
-                    builder.setWpa2Passphrase(password);
-                    break;
-                case OPEN:
-                    break;
-                default:
-                    return false;
-            }
-            NetworkRequest request = new NetworkRequest.Builder()
-                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-                    .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                    .setNetworkSpecifier(builder.build())
-                    .build();
-
-            releaseLocalConnection();
-            localNetworkName = item.displayName();
-            localNetwork = null;
-            ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback() {
-                @Override
-                public void onAvailable(Network network) {
-                    if (localCallback != this) return;
-                    localNetwork = network;
-                    showLocalStatus(localNetworkName + " 로컬 연결 성공");
-                }
-
-                @Override
-                public void onUnavailable() {
-                    if (localCallback != this) return;
-                    String name = localNetworkName;
-                    releaseLocalConnection();
-                    showLocalStatus(name + " 로컬 연결 실패 또는 승인 시간 초과");
-                }
-
-                @Override
-                public void onLost(Network network) {
-                    if (localCallback != this) return;
-                    String name = localNetworkName;
-                    releaseLocalConnection();
-                    showLocalStatus(name + " 로컬 연결이 끊어졌습니다.");
-                }
-            };
-            localCallback = callback;
-            showLocalStatus(localNetworkName + " 연결 요청 중 · Android 확인 화면에서 승인하세요.");
-            connectivityManager.requestNetwork(request, callback, handler, LOCAL_CONNECT_TIMEOUT_MS);
-            return true;
-        } catch (IllegalArgumentException | IllegalStateException e) {
-            releaseLocalConnection();
-            toast("선택한 접속점 정보나 비밀번호를 확인하세요.");
-            return false;
-        } catch (SecurityException e) {
-            releaseLocalConnection();
-            toast("로컬 연결 권한을 확인하세요.");
-            return false;
-        }
-    }
-
-    private void showLocalStatus(String message) {
-        localStatus.setText(message);
-        localPanel.setVisibility(View.VISIBLE);
-        localAction.setText(localCallback == null ? "닫기" : "연결 종료");
-    }
-
-    private void releaseLocalConnection() {
-        ConnectivityManager.NetworkCallback callback = localCallback;
-        localCallback = null;
-        localNetwork = null;
-        localNetworkName = "";
-        if (callback != null && connectivityManager != null) {
-            try {
-                connectivityManager.unregisterNetworkCallback(callback);
-            } catch (IllegalArgumentException ignored) {
-                // A timed-out request may already have been released by Android.
-            }
-        }
-    }
-
     private void openAppSettings() {
         Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
         intent.setData(android.net.Uri.parse("package:" + getPackageName()));
@@ -695,6 +578,43 @@ public final class MainActivity extends Activity {
 
     private void openWifiSettings() {
         openSettings(Settings.ACTION_WIFI_SETTINGS);
+    }
+
+    private void openWifiPanel() {
+        try {
+            startActivity(new Intent(Settings.Panel.ACTION_WIFI));
+        } catch (ActivityNotFoundException e) {
+            openWifiSettings();
+        }
+    }
+
+    private void renderConnectionStatus() {
+        if (connectionStatus == null) return;
+        if (pendingNetworkName.isEmpty()) {
+            connectionStatus.setVisibility(View.GONE);
+            return;
+        }
+        String current = "";
+        if (wifiManager != null && hasPermissions() && locationManager != null
+                && locationManager.isLocationEnabled()) {
+            try {
+                WifiInfo info = wifiManager.getConnectionInfo();
+                if (info != null && info.getNetworkId() != -1) {
+                    current = info.getSSID();
+                    if (current != null && current.length() >= 2
+                            && current.startsWith("\"") && current.endsWith("\"")) {
+                        current = current.substring(1, current.length() - 1);
+                    }
+                }
+            } catch (SecurityException ignored) {
+                current = "";
+            }
+        }
+        boolean connected = pendingNetworkName.equals(current);
+        connectionStatus.setText(connected
+                ? pendingNetworkName + " 연결됨"
+                : pendingNetworkName + " 아직 연결되지 않음 · 눌러서 Wi‑Fi 선택");
+        connectionStatus.setVisibility(View.VISIBLE);
     }
 
     private void openSettings(String action) {

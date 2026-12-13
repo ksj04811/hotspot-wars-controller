@@ -7,8 +7,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.SecureRandom;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Properties;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -129,29 +131,36 @@ final class GameEngine {
         state.setProperty(key + "bars", Integer.toString(bars));
         long deviceDelta = numberLong(input, "deviceDelta", 0, 0, 1_000_000_000L);
         long mobileDelta = numberLong(input, "mobileDelta", 0, 0, 1_000_000_000L);
+        long wifiDelta = numberLong(input, "wifiDelta", 0, 0, 1_000_000_000L);
+        String trafficSsid = input.getProperty("trafficSsid", "").trim();
+        if (trafficSsid.length() > 64) trafficSsid = trafficSsid.substring(0, 64);
         state.setProperty(key + "deviceBytes", Long.toString(getLong(key + "deviceBytes") + deviceDelta));
         state.setProperty(key + "mobileBytes", Long.toString(getLong(key + "mobileBytes") + mobileDelta));
+        state.setProperty(key + "wifiBytes", Long.toString(getLong(key + "wifiBytes") + wifiDelta));
 
         if ("true".equals(state.getProperty("configured"))) {
-            long wifiDelta = Math.max(0, deviceDelta - mobileDelta);
-            int targetHome = homeTeamForSsid(ssid);
-            if (id.startsWith("h")) {
-                int team = Integer.parseInt(id.substring(1));
-                accountHomeTraffic(team, deviceDelta, 0, now);
-            }
+            int targetHome = homeTeamForSsid(trafficSsid);
             if (targetHome != 0) {
-                accountHomeTraffic(targetHome, 0, wifiDelta, now);
+                long billable = wifiDelta;
+                if (id.startsWith("a") && Integer.parseInt(id.substring(1, 2)) != targetHome) {
+                    String attackKey = key + "attack";
+                    billable = Math.min(billable, getLong(attackKey));
+                    state.setProperty(attackKey, Long.toString(getLong(attackKey) - billable));
+                }
+                debitHealth(targetHome, billable);
+            }
+            String defender = agentForSsid(trafficSsid);
+            if (id.startsWith("a") && defender != null
+                    && id.charAt(1) != defender.charAt(1)) {
+                transferAttack(key + "attack", "player." + defender + ".attack", wifiDelta);
             }
             if (id.startsWith("a")) {
                 int team = Integer.parseInt(id.substring(1, 2));
-                if (targetHome == team) {
+                if (homeTeamForSsid(ssid) == team) {
                     charge(id, getLong("rule.rate"), bars, elapsedMs);
                 } else if (ssid.equals(state.getProperty("point.1.name"))
                         || ssid.equals(state.getProperty("point.2.name"))) {
                     charge(id, getLong("rule.rate") * 2, bars, elapsedMs);
-                } else if (targetHome != 0) {
-                    long balance = getLong(key + "attack");
-                    state.setProperty(key + "attack", Long.toString(Math.max(0, balance - wifiDelta)));
                 }
             }
         }
@@ -160,7 +169,8 @@ final class GameEngine {
         Properties out = snapshot();
         out.setProperty("playerId", id);
         out.setProperty("disconnectRequired", Boolean.toString(
-                id.startsWith("a") && getLong(key + "attack") == 0 && !ssid.isEmpty()
+                "true".equals(state.getProperty("configured"))
+                        && id.startsWith("a") && getLong(key + "attack") == 0 && !ssid.isEmpty()
                         && isEnemyHome(id, ssid)));
         return out;
     }
@@ -179,23 +189,23 @@ final class GameEngine {
         return 0;
     }
 
-    private void accountHomeTraffic(int team, long hostBytes, long clientBytes, long now) {
-        String prefix = "team." + team + ".window.";
-        long window = now / 10_000L;
-        if (getLong(prefix + "id") != window) {
-            state.setProperty(prefix + "id", Long.toString(window));
-            state.setProperty(prefix + "host", "0");
-            state.setProperty(prefix + "clients", "0");
-            state.setProperty(prefix + "accounted", "0");
+    private String agentForSsid(String ssid) {
+        if (ssid.isEmpty()) return null;
+        for (int team = 1; team <= 4; team++) {
+            for (int slot = 1; slot <= 3; slot++) {
+                if (ssid.equals(state.getProperty("team." + team + ".name") + "-" + slot)) {
+                    return "a" + team + "-" + slot;
+                }
+            }
         }
-        long host = getLong(prefix + "host") + hostBytes;
-        long clients = getLong(prefix + "clients") + clientBytes;
-        long accounted = getLong(prefix + "accounted");
-        long billable = Math.max(host, clients);
-        state.setProperty(prefix + "host", Long.toString(host));
-        state.setProperty(prefix + "clients", Long.toString(clients));
-        state.setProperty(prefix + "accounted", Long.toString(billable));
-        debitHealth(team, billable - accounted);
+        return null;
+    }
+
+    private void transferAttack(String attacker, String defender, long requested) {
+        long moved = Math.min(requested, getLong(defender));
+        moved = Math.min(moved, Math.max(0, getLong("rule.maxAttack") - getLong(attacker)));
+        state.setProperty(attacker, Long.toString(getLong(attacker) + moved));
+        state.setProperty(defender, Long.toString(getLong(defender) - moved));
     }
 
     private void charge(String id, long rate, int bars, long elapsedMs) {
@@ -231,6 +241,16 @@ final class GameEngine {
                 require(!names[4 + i].equals(names[j]), "팀/거점 이름이 중복됐습니다.");
             }
         }
+        Set<String> hotspotNames = new HashSet<>();
+        for (int i = 1; i <= 6; i++) {
+            require(hotspotNames.add(names[i]), "핫스팟 이름이 중복됐습니다.");
+        }
+        for (int team = 1; team <= 4; team++) {
+            for (int slot = 1; slot <= 3; slot++) {
+                require(hotspotNames.add(names[team] + "-" + slot),
+                        "행동대원 핫스팟 이름이 다른 이름과 겹칩니다.");
+            }
+        }
         state.setProperty("rule.health", Long.toString(health));
         state.setProperty("rule.maxAttack", Long.toString(maxAttack));
         state.setProperty("rule.rate", Long.toString(rate));
@@ -256,7 +276,8 @@ final class GameEngine {
         require(uses < 3, "이 팀의 위치 공유 보너스는 3번 모두 사용했습니다.");
         state.setProperty("team." + team + ".bonusCount", Long.toString(uses + 1));
         state.setProperty("team." + team + ".health",
-                Long.toString(getLong("team." + team + ".health") + getLong("rule.bonus")));
+                Long.toString(Math.min(getLong("rule.health"),
+                        getLong("team." + team + ".health") + getLong("rule.bonus"))));
         log(state.getProperty("team." + team + ".name") + " 위치 사진 확인 · 추가 한도");
         bump();
         save();
@@ -274,12 +295,10 @@ final class GameEngine {
         long requested = numberLong(input, "bytes", 0, 1, 1_000_000_000_000L);
         String attacker = "player.a" + attackerTeam + "-" + attackerSlot + ".attack";
         String defender = "player.a" + defenderTeam + "-" + defenderSlot + ".attack";
-        long moved = Math.min(requested, getLong(defender));
-        long space = Math.max(0, getLong("rule.maxAttack") - getLong(attacker));
-        moved = Math.min(moved, space);
-        state.setProperty(attacker, Long.toString(getLong(attacker) + moved));
-        state.setProperty(defender, Long.toString(getLong(defender) - moved));
-        log("사진 확인 · " + attackerTeam + "팀 " + attackerSlot + "번이 "
+        long before = getLong(attacker);
+        transferAttack(attacker, defender, requested);
+        long moved = getLong(attacker) - before;
+        log("교전 수동 보정 · " + attackerTeam + "팀 " + attackerSlot + "번이 "
                 + defenderTeam + "팀 " + defenderSlot + "번에게서 " + moved + "B 획득");
         bump();
         save();
