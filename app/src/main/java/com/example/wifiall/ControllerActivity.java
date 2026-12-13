@@ -254,7 +254,7 @@ public final class ControllerActivity extends Activity {
                             + "\n위치 사진 추가 한도: "
                             + state.getProperty("team." + team + ".bonusCount", "0") + "/3회");
             card(content, "앱 참가자 연결 보고",
-                    roster(teamName, id) + "\n앱이 설치된 참가자가 최근 보고한 연결만 표시합니다. 실제 접속 기기 전체는 기기 핫스팟 설정에서 확인하세요.");
+                    roster(teamName, id));
             addButton(content, "핫스팟 설정 열기", false, this::openHotspotSettings);
             if (configured && longValue("team." + team + ".health") == 0) {
                 card(content, "본진 함락", "기기 핫스팟을 종료하세요. 앱은 시스템 핫스팟을 강제로 끌 수 없습니다.");
@@ -267,7 +267,7 @@ public final class ControllerActivity extends Activity {
             String ownHotspot = state.getProperty("team." + team + ".name", team + "팀")
                     + "-" + GamePrefs.get(this).getInt("slot", 1);
             card(content, "내 핫스팟의 앱 참가자 연결 보고",
-                    roster(ownHotspot, id) + "\n앱이 설치된 참가자가 최근 보고한 연결만 표시합니다. 실제 접속 기기 전체는 기기 핫스팟 설정에서 확인하세요.");
+                    roster(ownHotspot, id));
             addButton(content, "핫스팟 설정 열기", false, this::openHotspotSettings);
             if (GamePrefs.get(this).getBoolean("disconnectRequired", false)) {
                 card(content, "공격 용량 소진",
