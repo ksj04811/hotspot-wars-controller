@@ -2,10 +2,28 @@
 
 ## 서버
 
-1. 참가자 휴대폰에서 접속할 수 있는 Windows 또는 Linux 컴퓨터에 Java 17 이상을 설치하고 `controller-server.jar`를 복사합니다.
-2. 서버에서 `java -jar controller-server.jar 8080`을 실행합니다. 경기 상태는 실행한 폴더의 `controller-server-state.properties`에 저장됩니다. 다음 실행에도 같은 파일을 사용하세요.
-3. 서버의 8080번 포트를 열고, 참가자 휴대폰에서 서버 주소에 접속할 수 있게 설정합니다. 같은 로컬 네트워크에서 시험할 때는 `http://서버-IP:8080`, 다른 네트워크에서도 참가할 때는 공개 주소와 HTTPS 프록시를 사용합니다.
-4. 서버 실행 화면에 나온 **경기 코드**와 **거점 담당자 PIN**을 기록합니다.
+1. 서버로 사용할 Windows 또는 Linux 컴퓨터에 Java 17 이상을 설치합니다. 터미널에서 `java -version`을 실행해 버전이 17 이상인지 확인하세요.
+2. 서버 컴퓨터에 폴더를 만들고 `controller-server.jar`를 복사합니다. 예를 들어 Windows는 `C:\hotspot-wars`, Linux는 `~/hotspot-wars`를 사용할 수 있습니다.
+3. 터미널에서 JAR 파일이 있는 폴더로 이동해 서버를 실행합니다. `8080`은 서버 포트이며, 터미널을 닫으면 서버도 종료됩니다.
+
+   Windows PowerShell:
+
+   ```powershell
+   cd C:\hotspot-wars
+   java -jar .\controller-server.jar 8080
+   ```
+
+   Linux:
+
+   ```bash
+   cd ~/hotspot-wars
+   java -jar ./controller-server.jar 8080
+   ```
+
+4. 실행 화면에 표시된 **경기 코드**와 **거점 담당자 PIN**을 기록합니다. 경기 상태와 참가 인증 정보는 실행 폴더의 `controller-server-state.properties`에 저장되므로, 서버를 다시 열 때 같은 폴더에서 실행하고 이 파일은 외부에 공개하지 마세요.
+5. 서버 컴퓨터의 브라우저에서 `http://localhost:8080/api/health`를 열어 `status=ok`가 보이는지 확인합니다.
+6. **같은 로컬 네트워크에서 시험할 때:** Windows에서는 `ipconfig`, Linux에서는 `hostname -I`로 서버의 내부 IP 주소를 확인합니다. 서버 컴퓨터의 방화벽에서 TCP 8080 인바운드 연결을 허용한 뒤, 휴대폰 브라우저에서 `http://서버-IP:8080/api/health`를 열어 봅니다. 앱에는 `/api/health`를 뺀 `http://서버-IP:8080`을 입력합니다.
+7. **실제 경기처럼 여러 핫스팟과 모바일 데이터를 오갈 때:** 모든 휴대폰에서 접속 가능한 인터넷 서버에 JAR을 실행하고, 공개 도메인의 HTTPS 주소를 서버의 8080번 포트로 전달하는 프록시를 설정합니다. 휴대폰 브라우저에서 `https://서버-도메인/api/health`가 열리면 앱에는 `https://서버-도메인`을 입력합니다. 로컬 네트워크의 내부 IP 주소는 다른 핫스팟이나 모바일 데이터에서 접속할 수 없습니다.
 
 ## 휴대폰
 
